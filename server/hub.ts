@@ -177,6 +177,7 @@ class InstanceWorker {
   private activeConnections: HubConnectionRecord[] = []
   private closedConnections: HubConnectionRecord[] = []
   private previousConnections = new Map<string, HubConnectionRecord>()
+  private lastConnectionsAt = 0
   private downloadTotal: number | undefined
   private uploadTotal: number | undefined
   private memory: number | undefined
@@ -524,14 +525,20 @@ class InstanceWorker {
         memory?: number
       }
       if (Array.isArray(clash.connections)) {
+        const now = Date.now()
+        const elapsedSec = this.lastConnectionsAt > 0
+          ? Math.max(0.25, (now - this.lastConnectionsAt) / 1000)
+          : 1
+        this.lastConnectionsAt = now
+
         const currentMap = new Map<string, HubConnectionRecord>()
         const normalizedList: HubConnectionRecord[] = []
         for (const conn of clash.connections) {
           const prev = this.previousConnections.get(conn.id)
           const normalized: HubConnectionRecord = {
             ...conn,
-            downloadSpeed: prev ? Math.max(0, conn.download - prev.download) : 0,
-            uploadSpeed: prev ? Math.max(0, conn.upload - prev.upload) : 0,
+            downloadSpeed: prev ? Math.round(Math.max(0, conn.download - prev.download) / elapsedSec) : 0,
+            uploadSpeed: prev ? Math.round(Math.max(0, conn.upload - prev.upload) / elapsedSec) : 0,
           }
           currentMap.set(conn.id, normalized)
           normalizedList.push(normalized)
@@ -540,7 +547,11 @@ class InstanceWorker {
         const newlyClosed: HubConnectionRecord[] = []
         for (const prev of this.previousConnections.values()) {
           if (!currentMap.has(prev.id)) {
-            newlyClosed.push(prev)
+            newlyClosed.push({
+              ...prev,
+              downloadSpeed: 0,
+              uploadSpeed: 0,
+            })
           }
         }
 

@@ -8,7 +8,7 @@ import { EmptyState, IconButton, Input, Panel, ToolbarItem, TopbarPortal } from 
 import { useInstances } from '../state/instances'
 import { useRuntime } from '../state/runtime'
 import type { ConnectionRecord } from '../types'
-import { formatRelativeTime, formatSpeed } from '../utils/format'
+import { formatBytes, formatRelativeTime, formatSpeed } from '../utils/format'
 import { hasPanelCapability } from '../utils/capabilities'
 import { useTranslation } from '../i18n'
 import { useSessionState } from '../utils/sessionState'
@@ -16,6 +16,11 @@ import { useSessionState } from '../utils/sessionState'
 type ConnectionTab = 'active' | 'closed' | 'all'
 type SortKey = 'host' | 'type' | 'rule' | 'chains' | 'download' | 'upload' | 'start'
 type SortDirection = 'asc' | 'desc'
+
+function safeNumber(value: unknown) {
+  const num = Number(value)
+  return Number.isFinite(num) ? num : 0
+}
 
 function getHost(connection: ConnectionRecord) {
   const host = String(connection.metadata.host || connection.metadata.sniffHost || connection.metadata.remoteDestination || connection.metadata.destinationIP || connection.id)
@@ -236,16 +241,30 @@ export function ConnectionsPage() {
       })
       .sort((a, b) => {
         let result = 0
-        if (sort === 'host') result = getHost(a.connection).localeCompare(getHost(b.connection))
-        if (sort === 'type') result = `${a.connection.metadata.network || ''} ${a.connection.metadata.type || ''}`.localeCompare(`${b.connection.metadata.network || ''} ${b.connection.metadata.type || ''}`)
-        if (sort === 'rule') result = `${a.connection.rule || ''} ${a.connection.rulePayload || ''}`.localeCompare(`${b.connection.rule || ''} ${b.connection.rulePayload || ''}`)
-        if (sort === 'chains') result = getChains(a.connection).localeCompare(getChains(b.connection))
-        if (sort === 'download') result = a.connection.download - b.connection.download
-        if (sort === 'upload') result = a.connection.upload - b.connection.upload
-        if (sort === 'start') result = new Date(a.connection.start).getTime() - new Date(b.connection.start).getTime()
+        if (sort === 'host') {
+          result = getHost(a.connection).localeCompare(getHost(b.connection))
+        } else if (sort === 'type') {
+          result = `${a.connection.metadata.network || ''} ${a.connection.metadata.type || ''}`.localeCompare(`${b.connection.metadata.network || ''} ${b.connection.metadata.type || ''}`)
+        } else if (sort === 'rule') {
+          result = `${a.connection.rule || ''} ${a.connection.rulePayload || ''}`.localeCompare(`${b.connection.rule || ''} ${b.connection.rulePayload || ''}`)
+        } else if (sort === 'chains') {
+          result = getChains(a.connection).localeCompare(getChains(b.connection))
+        } else if (sort === 'download') {
+          result = safeNumber(a.connection.downloadSpeed) - safeNumber(b.connection.downloadSpeed)
+          if (result === 0) result = safeNumber(a.connection.download) - safeNumber(b.connection.download)
+        } else if (sort === 'upload') {
+          result = safeNumber(a.connection.uploadSpeed) - safeNumber(b.connection.uploadSpeed)
+          if (result === 0) result = safeNumber(a.connection.upload) - safeNumber(b.connection.upload)
+        } else if (sort === 'start') {
+          result = safeNumber(new Date(a.connection.start).getTime()) - safeNumber(new Date(b.connection.start).getTime())
+        }
         if (sortDirection === 'desc') result *= -1
         if (result !== 0) return result
-        return getChains(a.connection).localeCompare(getChains(b.connection)) || getHost(a.connection).localeCompare(getHost(b.connection))
+        return (
+          getChains(a.connection).localeCompare(getChains(b.connection)) ||
+          getHost(a.connection).localeCompare(getHost(b.connection)) ||
+          a.connection.id.localeCompare(b.connection.id)
+        )
       })
   }, [query, runtime.activeConnections, runtime.closedConnections, sort, sortDirection, tab])
 
@@ -337,8 +356,8 @@ export function ConnectionsPage() {
                   {connection.rulePayload ? <span>{connection.rulePayload}</span> : null}
                 </div>
                 <div className="connection-row__chains" title={getChains(connection, t('Direct'))}>{getChains(connection, t('Direct'))}</div>
-                <div className="connection-row__traffic traffic-down" title={formatRelativeTime(connection.start)}><ArrowDown size={13} />{formatSpeed(connection.downloadSpeed ?? 0)}</div>
-                <div className="connection-row__traffic traffic-up" title={formatRelativeTime(connection.start)}><ArrowUp size={13} />{formatSpeed(connection.uploadSpeed ?? 0)}</div>
+                <div className="connection-row__traffic traffic-down" title={`${formatBytes(connection.download)} · ${formatRelativeTime(connection.start)}`}><ArrowDown size={13} />{formatSpeed(connection.downloadSpeed ?? 0)}</div>
+                <div className="connection-row__traffic traffic-up" title={`${formatBytes(connection.upload)} · ${formatRelativeTime(connection.start)}`}><ArrowUp size={13} />{formatSpeed(connection.uploadSpeed ?? 0)}</div>
               </div>
             ))}
           </div>

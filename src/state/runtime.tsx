@@ -329,6 +329,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     let memorySocket: PanelSocket | null = null
     let logsSocket: PanelSocket | null = null
     let previousConnections = new Map<string, ConnectionRecord>()
+    let lastConnectionsAt = 0
     let logSequence = 0
     let detectedVersion = ''
     let detectedMeta = false
@@ -432,21 +433,28 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
         }
 
         if (isClashConnectionSnapshot(raw)) {
+          const now = Date.now()
+          const elapsedSec = lastConnectionsAt > 0
+            ? Math.max(0.25, (now - lastConnectionsAt) / 1000)
+            : 1
+          lastConnectionsAt = now
           const currentConnections = new Map<string, ConnectionRecord>()
           const active = raw.connections.map((connection) => {
             const previous = previousConnections.get(connection.id)
             const normalized = {
               ...connection,
-              downloadSpeed: previous ? connection.download - previous.download : 0,
-              uploadSpeed: previous ? connection.upload - previous.upload : 0,
+              downloadSpeed: previous ? Math.round(Math.max(0, connection.download - previous.download) / elapsedSec) : 0,
+              uploadSpeed: previous ? Math.round(Math.max(0, connection.upload - previous.upload) / elapsedSec) : 0,
             }
             currentConnections.set(connection.id, normalized)
             return normalized
           })
-          const closed = [...previousConnections.values()].filter((item) => !currentConnections.has(item.id))
+          const closed = [...previousConnections.values()]
+            .filter((item) => !currentConnections.has(item.id))
+            .map((item) => ({ ...item, downloadSpeed: 0, uploadSpeed: 0 }))
           previousConnections = currentConnections
           setActiveConnections(active)
-          setClosedConnections((current) => [...closed, ...current].slice(0, 80))
+          setClosedConnections((current) => [...closed, ...current].slice(0, MAX_CLOSED_CONNECTIONS))
           if (canMemory) {
             setMemory(raw.memory)
             appendHistory({ memory: raw.memory ?? 0, connections: active.length })
