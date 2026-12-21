@@ -1,64 +1,51 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { BackendInstance } from '../types'
-import { makeId, readStorage, writeStorage } from '../utils/storage'
-import { parseBootstrapInstance } from '../utils/url'
+import {
+  createBackendInstance,
+  deleteBackendInstance,
+  fetchInstances,
+  updateBackendInstance,
+} from '../api/backend'
+import type { BackendInstance, BackendInstanceInput } from '../types'
 
 type InstancesContextValue = {
   instances: BackendInstance[]
+  loading: boolean
+  error: string
   activeId: string
   activeInstance: BackendInstance | null
   setActiveId: (id: string) => void
-  upsertInstance: (instance: Omit<BackendInstance, 'id'> & { id?: string }) => string
-  removeInstance: (id: string) => void
+  reloadInstances: () => Promise<void>
+  upsertInstance: (instance: BackendInstanceInput) => Promise<string>
+  removeInstance: (id: string) => Promise<void>
 }
 
-const STORAGE_KEY = 'duakboard.instances'
 const ACTIVE_KEY = 'duakboard.activeInstance'
 
 const InstancesContext = createContext<InstancesContextValue | null>(null)
 
-function dedupeByLabel(instances: BackendInstance[]) {
-  const seen = new Set<string>()
-  return instances.filter((item) => {
-    const key = `${item.api ?? 'clashapi'}:${item.protocol}:${item.host}:${item.port}:${item.basePath}:${item.token}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-}
-
 export function InstancesProvider({ children }: { children: ReactNode }) {
-  const [instances, setInstances] = useState<BackendInstance[]>(() => {
-    const saved = readStorage<BackendInstance[]>(STORAGE_KEY, [])
-    if (saved.length > 0) return dedupeByLabel(saved)
+  const [instances, setInstances] = useState<BackendInstance[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [activeId, setActiveId] = useState(() => localStorage.getItem(ACTIVE_KEY) || '')
 
-    const bootstrap = parseBootstrapInstance(window.location.search)
-    if (!bootstrap) return []
-
-    const created: BackendInstance = {
-      id: makeId(),
-      label: bootstrap.label || 'New instance',
-      kind: bootstrap.kind ?? 'clash',
-      api: bootstrap.api ?? 'clashapi',
-      protocol: bootstrap.protocol ?? 'http',
-      host: bootstrap.host ?? '',
-      port: bootstrap.port ?? '',
-      basePath: bootstrap.basePath ?? '',
-      token: bootstrap.token ?? '',
+  const reloadInstances = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const list = await fetchInstances()
+      setInstances(list)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLoading(false)
     }
-    return [created]
-  })
-  const [activeId, setActiveId] = useState(() => {
-    const saved = localStorage.getItem(ACTIVE_KEY)
-    if (saved) return saved
-    const savedInstances = readStorage<BackendInstance[]>(STORAGE_KEY, [])
-    return savedInstances[0]?.id ?? ''
-  })
+  }, [])
 
   useEffect(() => {
-    writeStorage(STORAGE_KEY, instances)
-  }, [instances])
+    void reloadInstances()
+  }, [reloadInstances])
 
   useEffect(() => {
     if (activeId) {
@@ -69,6 +56,7 @@ export function InstancesProvider({ children }: { children: ReactNode }) {
   }, [activeId])
 
   useEffect(() => {
+    if (loading) return
     if (!instances.length) {
       setActiveId('')
       return
@@ -76,41 +64,42 @@ export function InstancesProvider({ children }: { children: ReactNode }) {
     if (!instances.some((item) => item.id === activeId)) {
       setActiveId(instances[0].id)
     }
-  }, [instances, activeId])
+  }, [instances, activeId, loading])
+
+  const upsertInstance = useCallback(async (payload: BackendInstanceInput) => {
+    const saved = payload.id
+      ? await updateBackendInstance(payload.id, payload)
+      : await createBackendInstance(payload)
+    setInstances((current) => {
+      const index = current.findIndex((item) => item.id === saved.id)
+      if (index === -1) return [...current, saved]
+      const next = [...current]
+      next[index] = saved
+      return next
+    })
+    setActiveId(saved.id)
+    return saved.id
+  }, [])
+
+  const removeInstance = useCallback(async (id: string) => {
+    await deleteBackendInstance(id)
+    setInstances((current) => current.filter((item) => item.id !== id))
+  }, [])
 
   const value = useMemo<InstancesContextValue>(() => {
     const activeInstance = instances.find((item) => item.id === activeId) ?? null
     return {
       instances,
+      loading,
+      error,
       activeId,
       activeInstance,
       setActiveId,
-      upsertInstance: (payload) => {
-        const id = payload.id ?? makeId()
-        setInstances((current) => {
-          const next = current.filter((item) => item.id !== id)
-          next.push({
-            id,
-            label: payload.label.trim() || 'Instance',
-            kind: payload.kind,
-            api: payload.api ?? 'clashapi',
-            protocol: payload.protocol,
-            host: payload.host.trim(),
-            port: payload.port.trim(),
-            basePath: payload.basePath.trim(),
-            token: payload.token.trim(),
-            description: payload.description?.trim(),
-          })
-          return dedupeByLabel(next)
-        })
-        setActiveId(id)
-        return id
-      },
-      removeInstance: (id) => {
-        setInstances((current) => current.filter((item) => item.id !== id))
-      },
+      reloadInstances,
+      upsertInstance,
+      removeInstance,
     }
-  }, [instances, activeId])
+  }, [instances, loading, error, activeId, reloadInstances, upsertInstance, removeInstance])
 
   return <InstancesContext.Provider value={value}>{children}</InstancesContext.Provider>
 }

@@ -1,6 +1,11 @@
 node_modules
 dist
+dist-server
 release
+data
+*.db
+*.db-wal
+*.db-shm
 .DS_Store
 *.log
 

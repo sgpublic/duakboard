@@ -23,7 +23,8 @@ import type {
   TrafficSnapshot,
   VersionInfo,
 } from '../types'
-import { instanceBaseUrl } from '../utils/url'
+import { notifyUnauthorized } from './auth'
+import { proxyHttpUrl, proxyWsUrl } from './backend'
 
 type ProtoValue = number | string | Uint8Array
 type ProtoField = { wire: number; value: ProtoValue }
@@ -174,25 +175,20 @@ function parseFrames(buffer: Uint8Array, onData: (payload: Uint8Array) => void, 
   return buffer.slice(offset)
 }
 
-function nativeHeaders(instance: BackendInstance) {
-  const headers: Record<string, string> = {
+function nativeHeaders() {
+  return {
     'Content-Type': 'application/grpc-web+proto',
     Accept: 'application/grpc-web+proto',
     'X-Grpc-Web': '1',
   }
-  if (instance.token) headers.Authorization = `Bearer ${instance.token}`
-  return headers
 }
 
 function nativeWebSocketUrl(instance: BackendInstance, method: string) {
-  const url = new URL(`${instanceBaseUrl(instance)}${method}`)
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-  return url.toString()
+  return proxyWsUrl(instance.id, method)
 }
 
-function nativeWebSocketMetadata(instance: BackendInstance) {
+function nativeWebSocketMetadata() {
   const lines = ['Content-Type: application/grpc-web+proto', 'X-Grpc-Web: 1']
-  if (instance.token) lines.push(`Authorization: Bearer ${instance.token}`)
   return new TextEncoder().encode(`${lines.join('\r\n')}\r\n\r\n`)
 }
 
@@ -203,11 +199,16 @@ function nativeWebSocketBody(request: Uint8Array) {
 }
 
 async function unary<T>(instance: BackendInstance, method: string, request: Uint8Array, decode: (payload: Uint8Array) => T, allowEmpty = false) {
-  const response = await fetch(`${instanceBaseUrl(instance)}${method}`, {
+  const response = await fetch(proxyHttpUrl(instance.id, method), {
     method: 'POST',
-    headers: nativeHeaders(instance),
+    credentials: 'same-origin',
+    headers: nativeHeaders(),
     body: frame(request),
   })
+  if (response.status === 401) {
+    notifyUnauthorized()
+    throw new Error('Unauthorized')
+  }
   if (!response.ok) throw new Error(`sing-box API ${response.status}`)
   const bytes = new Uint8Array(await response.arrayBuffer())
   let result: T | undefined
@@ -224,12 +225,17 @@ async function unary<T>(instance: BackendInstance, method: string, request: Uint
 
 async function first<T>(instance: BackendInstance, method: string, request: Uint8Array, decode: (payload: Uint8Array) => T) {
   const controller = new AbortController()
-  const response = await fetch(`${instanceBaseUrl(instance)}${method}`, {
+  const response = await fetch(proxyHttpUrl(instance.id, method), {
     method: 'POST',
-    headers: nativeHeaders(instance),
+    credentials: 'same-origin',
+    headers: nativeHeaders(),
     body: frame(request),
     signal: controller.signal,
   })
+  if (response.status === 401) {
+    notifyUnauthorized()
+    throw new Error('Unauthorized')
+  }
   if (!response.ok || !response.body) throw new Error(`sing-box API ${response.status}`)
   const reader = response.body.getReader()
   let buffer = new Uint8Array()
@@ -346,12 +352,17 @@ export class GrpcWebStream {
       return
     }
     try {
-      const response = await fetch(`${instanceBaseUrl(instance)}${method}`, {
+      const response = await fetch(proxyHttpUrl(instance.id, method), {
         method: 'POST',
-        headers: nativeHeaders(instance),
+        credentials: 'same-origin',
+        headers: nativeHeaders(),
         body: frame(request),
         signal: this.abortController.signal,
       })
+      if (response.status === 401) {
+        notifyUnauthorized()
+        throw new Error('Unauthorized')
+      }
       if (!response.ok) throw new Error(`sing-box API ${response.status}`)
       if (!response.body) throw new Error('sing-box API stream is unavailable')
       const reader = response.body.getReader()
@@ -384,7 +395,7 @@ export class GrpcWebStream {
       let status = 0
       socket.onopen = () => {
         this.socketOpened = true
-        socket.send(nativeWebSocketMetadata(instance))
+        socket.send(nativeWebSocketMetadata())
         if (request.length) socket.send(nativeWebSocketBody(frame(request)))
         this.outgoing.splice(0).forEach((message) => socket.send(message))
         if (!this.duplex || this.finishQueued) socket.send(Uint8Array.of(1))

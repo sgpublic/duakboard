@@ -76,6 +76,8 @@ export function Input({
   placeholder,
   type = 'text',
   list,
+  autoComplete,
+  disabled,
 }: {
   label?: string
   ariaLabel?: string
@@ -84,11 +86,23 @@ export function Input({
   placeholder?: string
   type?: string
   list?: string
+  autoComplete?: string
+  disabled?: boolean
 }) {
   return (
     <label className="field">
       {label ? <span className="field__label">{label}</span> : null}
-      <input className={`field__control ${type === 'search' ? 'field__control--search' : ''}`} aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} type={type} list={list} />
+      <input
+        className={`field__control ${type === 'search' ? 'field__control--search' : ''}`}
+        aria-label={ariaLabel}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        type={type}
+        list={list}
+        autoComplete={autoComplete}
+        disabled={disabled}
+      />
     </label>
   )
 }

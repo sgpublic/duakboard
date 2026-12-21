@@ -15,7 +15,8 @@ import type {
   TrafficSnapshot,
   VersionInfo,
 } from '../types'
-import { instanceBaseUrl, instanceWsUrl } from '../utils/url'
+import { notifyUnauthorized } from './auth'
+import { proxyHttpUrl, proxyWsUrl } from './backend'
 import { createSingBoxClient } from './singbox'
 
 type RequestOptions = {
@@ -52,27 +53,23 @@ function unsupportedNativeSocket(operation: string): never {
   throw new PanelError(`${operation} is available only on the native sing-box API`)
 }
 
-function authHeaders(instance: BackendInstance) {
-  const headers: Record<string, string> = {}
-  if (instance.token) {
-    headers.Authorization = `Bearer ${instance.token}`
-  }
-  return headers
-}
-
 async function requestJSON<T>(instance: BackendInstance, path: string, options: RequestOptions = {}) {
   const requestBody = options.body == null ? undefined : JSON.stringify(options.body)
-  const headers: Record<string, string> = {
-    ...authHeaders(instance),
-  }
+  const headers: Record<string, string> = {}
   if (requestBody !== undefined) headers['Content-Type'] = 'application/json'
 
-  const response = await fetch(`${instanceBaseUrl(instance)}${path}`, {
+  const response = await fetch(proxyHttpUrl(instance.id, path), {
     method: options.method ?? 'GET',
     signal: options.signal,
+    credentials: 'same-origin',
     headers,
     body: requestBody,
   })
+
+  if (response.status === 401) {
+    notifyUnauthorized()
+    throw new PanelError('Unauthorized', 401)
+  }
 
   if (!response.ok) {
     throw new PanelError(await readError(response), response.status)
@@ -118,10 +115,10 @@ export function createPanelClient(instance: BackendInstance) {
     rules: () => requestJSON<{ rules: Rule[] }>(instance, '/rules'),
     ruleProviders: () =>
       requestJSON<{ providers: Record<string, RuleProvider> | RuleProvider[] }>(instance, '/providers/rules'),
-    trafficSocket: () => new WebSocket(instanceWsUrl(instance, '/traffic', instance.token)) as unknown as PanelSocket,
-    memorySocket: () => new WebSocket(instanceWsUrl(instance, '/memory', instance.token)) as unknown as PanelSocket,
-    connectionsSocket: () => new WebSocket(instanceWsUrl(instance, '/connections', instance.token)) as unknown as PanelSocket,
-    logsSocket: (level = 'info') => new WebSocket(instanceWsUrl(instance, `/logs?level=${encodeURIComponent(level)}`, instance.token)) as unknown as PanelSocket,
+    trafficSocket: () => new WebSocket(proxyWsUrl(instance.id, '/traffic')) as unknown as PanelSocket,
+    memorySocket: () => new WebSocket(proxyWsUrl(instance.id, '/memory')) as unknown as PanelSocket,
+    connectionsSocket: () => new WebSocket(proxyWsUrl(instance.id, '/connections')) as unknown as PanelSocket,
+    logsSocket: (level = 'info') => new WebSocket(proxyWsUrl(instance.id, `/logs?level=${encodeURIComponent(level)}`)) as unknown as PanelSocket,
     networkQualitySocket: (_request?: NativeNetworkQualityRequest) => unsupportedNativeSocket('Network quality test'),
     stunSocket: (_request?: NativeStunRequest) => unsupportedNativeSocket('STUN test'),
     tailscaleStatusSocket: () => unsupportedNativeSocket('Tailscale status'),

@@ -4749,3 +4749,117 @@ button.proxy-node__select {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Authentication & server-backed instance management */
+.auth-shell {
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg);
+}
+
+.auth-loading {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 396px;
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.auth-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.auth-card__icon {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-small);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.auth-card__head h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.auth-card__head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.auth-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-card__foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.auth-card__foot .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.side__section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.modal__foot--split {
+  justify-content: space-between;
+}
+
+.modal__foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.token-clear-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.token-clear-row input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.settings-password-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  align-items: end;
+}

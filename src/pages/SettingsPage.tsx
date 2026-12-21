@@ -7,6 +7,8 @@ import { JsonViewer } from '../components/JsonViewer'
 import { TelemetryChart } from '../components/TelemetryChart'
 import { Badge, Button, IconButton, Input, Panel, Select, Toggle } from '../components/Ui'
 import { useInstances } from '../state/instances'
+import { useAuth } from '../state/auth'
+import { changeAccountPassword } from '../api/auth'
 import { useProxyPreferences } from '../state/preferences'
 import { useRuntime } from '../state/runtime'
 import { formatApiSurface, formatBackendKind } from '../utils/format'
@@ -723,6 +725,101 @@ function CapabilityList({ profile, version }: { profile: ReturnType<typeof useRu
   )
 }
 
+function AccountSecurityPanel() {
+  const { t } = useTranslation()
+  const { user, signOut } = useAuth()
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null)
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!currentPassword || !newPassword) {
+      setMessage({ tone: 'bad', text: t('Please fill in both current and new password.') })
+      return
+    }
+    if (newPassword.length < 8) {
+      setMessage({ tone: 'bad', text: t('Password must be at least 8 characters.') })
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setMessage({ tone: 'bad', text: t('Passwords do not match.') })
+      return
+    }
+    setSaving(true)
+    setMessage(null)
+    try {
+      await changeAccountPassword(currentPassword, newPassword)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setMessage({ tone: 'good', text: t('Password updated. Other sessions have been signed out.') })
+    } catch (error) {
+      setMessage({ tone: 'bad', text: error instanceof Error ? error.message : String(error) })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Panel title={t('Account security')}>
+      <div className="settings-control-stack">
+        <div className="info-grid">
+          <div>
+            <span>{t('Signed in as')}</span>
+            <strong>{user?.username || user?.name || '-'}</strong>
+          </div>
+          <div>
+            <span>{t('Session')}</span>
+            <Button icon={<LogOut size={14} />} tone="neutral" onClick={() => void signOut()}>
+              {t('Sign out')}
+            </Button>
+          </div>
+        </div>
+        <form className="settings-password-form" onSubmit={handleSubmit}>
+          <Input
+            label={t('Current password')}
+            type="password"
+            value={currentPassword}
+            onChange={setCurrentPassword}
+            autoComplete="current-password"
+            disabled={saving}
+          />
+          <Input
+            label={t('New password')}
+            type="password"
+            value={newPassword}
+            onChange={setNewPassword}
+            placeholder={t('At least 8 characters')}
+            autoComplete="new-password"
+            disabled={saving}
+          />
+          <Input
+            label={t('Confirm password')}
+            type="password"
+            value={confirmPassword}
+            onChange={setConfirmPassword}
+            autoComplete="new-password"
+            disabled={saving}
+          />
+          <div className="settings-button-row">
+            <Button type="submit" tone="primary" icon={<ShieldCheck size={14} />} disabled={saving}>
+              {saving ? t('Updating...') : t('Update password')}
+            </Button>
+          </div>
+        </form>
+        {message ? (
+          <div className={`settings-feedback settings-feedback--${message.tone}`} role="status">
+            {message.text}
+          </div>
+        ) : null}
+      </div>
+    </Panel>
+  )
+}
+
 export function SettingsPage() {
   const { t } = useTranslation()
   const { activeInstance } = useInstances()
@@ -1014,6 +1111,8 @@ export function SettingsPage() {
       ) : null}
 
       {feedback && feedback.key !== 'dns-query' ? <div className={`settings-feedback settings-feedback--${feedback.tone}`} role="status">{feedback.text}</div> : null}
+
+      <AccountSecurityPanel />
 
       {activeInstance ? (
         <Panel title={t('API capabilities')}>

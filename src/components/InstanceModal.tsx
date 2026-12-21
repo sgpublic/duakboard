@@ -1,11 +1,11 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { X } from 'lucide-react'
+import { Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import type { BackendApiKind, BackendInstance } from '../types'
+import type { BackendApiKind, BackendInstance, BackendInstanceInput } from '../types'
 import { Button, IconButton, Input, Select } from './Ui'
 import { useTranslation } from '../i18n'
 
-const empty: Omit<BackendInstance, 'id'> = {
+const empty: Omit<BackendInstanceInput, 'id'> = {
   label: '',
   kind: 'mihomo',
   api: 'clashapi',
@@ -14,6 +14,7 @@ const empty: Omit<BackendInstance, 'id'> = {
   port: '',
   basePath: '',
   token: '',
+  clearToken: false,
   description: '',
 }
 
@@ -21,16 +22,22 @@ export function InstanceModal({
   initial,
   onClose,
   onSave,
+  onDelete,
 }: {
   initial?: BackendInstance | null
   onClose: () => void
-  onSave: (value: Omit<BackendInstance, 'id'> & { id?: string }) => void
+  onSave: (value: BackendInstanceInput) => Promise<void> | void
+  onDelete?: (id: string) => Promise<void> | void
 }) {
   const { t } = useTranslation()
   const [form, setForm] = useState(empty)
   const [validationError, setValidationError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
 
   useEffect(() => {
+    setValidationError('')
+    setConfirmingDelete(false)
     if (initial) {
       setForm({
         label: initial.label,
@@ -40,7 +47,8 @@ export function InstanceModal({
         host: initial.host,
         port: initial.port,
         basePath: initial.basePath,
-        token: initial.token,
+        token: '',
+        clearToken: false,
         description: initial.description ?? '',
       })
     } else {
@@ -48,82 +56,148 @@ export function InstanceModal({
     }
   }, [initial])
 
-  const save = () => {
+  const save = async () => {
     if (!form.host.trim()) {
       setValidationError(t('Host is required.'))
       return
     }
-    if (form.port.trim() && !/^\d{1,5}$/.test(form.port.trim())) {
+    const trimmedPort = form.port.trim()
+    if (trimmedPort && !/^\d{1,5}$/.test(trimmedPort)) {
       setValidationError(t('Port must be a number between 1 and 65535.'))
       return
     }
-    if (form.port.trim() && (Number(form.port) < 1 || Number(form.port) > 65535)) {
+    if (trimmedPort && (Number(trimmedPort) < 1 || Number(trimmedPort) > 65535)) {
       setValidationError(t('Port must be a number between 1 and 65535.'))
       return
     }
     setValidationError('')
-    onSave({
-      ...(initial?.id ? { id: initial.id } : {}),
-      ...form,
-      host: form.host.trim(),
-      port: form.port.trim(),
-      basePath: form.basePath.trim(),
-      token: form.token.trim(),
-    })
+    setSubmitting(true)
+    try {
+      await onSave({
+        ...(initial?.id ? { id: initial.id } : {}),
+        ...form,
+        host: form.host.trim(),
+        port: trimmedPort,
+        basePath: form.basePath.trim(),
+        token: form.clearToken ? '' : (form.token ?? '').trim(),
+        clearToken: Boolean(form.clearToken),
+      })
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!initial?.id || !onDelete) return
+    if (!confirmingDelete) {
+      setConfirmingDelete(true)
+      return
+    }
+    setValidationError('')
+    setSubmitting(true)
+    try {
+      await onDelete(initial.id)
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : String(err))
+      setConfirmingDelete(false)
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const title = useMemo(() => t(initial ? 'Edit instance' : 'New instance'), [initial, t])
+  const hasSavedToken = Boolean(initial?.hasToken)
 
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose() }}>
+    <Dialog.Root open onOpenChange={(open) => { if (!open && !submitting) onClose() }}>
       <Dialog.Portal>
         <div className="modal-layer">
           <Dialog.Overlay className="modal-backdrop" />
           <Dialog.Content className="modal">
             <header className="panel__head">
               <Dialog.Title asChild><h2>{title}</h2></Dialog.Title>
-              <Dialog.Close asChild><IconButton label={t('Close instance editor')} icon={<X size={16} />} onClick={onClose} /></Dialog.Close>
+              <Dialog.Close asChild><IconButton label={t('Close instance editor')} icon={<X size={16} />} onClick={onClose} disabled={submitting} /></Dialog.Close>
             </header>
-        <div className="modal__body">
-          <Input label={t('Label')} value={form.label} onChange={(value) => setForm((current) => ({ ...current, label: value }))} />
-          <Select
-            label={t('API')}
-            value={form.api ?? 'clashapi'}
-            onChange={(value) => setForm((current) => ({
-              ...current,
-              api: value as BackendApiKind,
-              kind: value === 'singbox' ? 'singbox' : 'mihomo',
-            }))}
-            options={[
-              { value: 'clashapi', label: t('Clash API') },
-              { value: 'singbox', label: t('sing-box API') },
-            ]}
-          />
-          <Select
-            label={t('Protocol')}
-            value={form.protocol}
-            onChange={(value) => setForm((current) => ({ ...current, protocol: value as 'http' | 'https' }))}
-            options={[
-              { value: 'http', label: 'http' },
-              { value: 'https', label: 'https' },
-            ]}
-          />
-          <Input label={t('Host')} value={form.host} onChange={(value) => setForm((current) => ({ ...current, host: value }))} />
-          <Input label={t('Port')} value={form.port} onChange={(value) => setForm((current) => ({ ...current, port: value }))} />
-          <Input label={t('Base path')} value={form.basePath} onChange={(value) => setForm((current) => ({ ...current, basePath: value }))} placeholder="/ui" />
-          <Input label={t('Token')} value={form.token} onChange={(value) => setForm((current) => ({ ...current, token: value }))} />
-          <Input label={t('Note')} value={form.description ?? ''} onChange={(value) => setForm((current) => ({ ...current, description: value }))} />
-          {validationError ? <p className="form-error" role="alert">{validationError}</p> : null}
-        </div>
-        <footer className="modal__foot">
-          <Dialog.Close asChild><Button tone="neutral" onClick={onClose}>{t('Cancel')}</Button></Dialog.Close>
-          <Button
-            tone="primary"
-            onClick={save}
-          >
-            {t('Save')}
-          </Button>
-        </footer>
+            <div className="modal__body">
+              <Input label={t('Label')} value={form.label} onChange={(value) => setForm((current) => ({ ...current, label: value }))} disabled={submitting} />
+              <Select
+                label={t('API')}
+                value={form.api ?? 'clashapi'}
+                onChange={(value) => setForm((current) => ({
+                  ...current,
+                  api: value as BackendApiKind,
+                  kind: value === 'singbox' ? 'singbox' : 'mihomo',
+                }))}
+                options={[
+                  { value: 'clashapi', label: t('Clash API') },
+                  { value: 'singbox', label: t('sing-box API') },
+                ]}
+              />
+              <Select
+                label={t('Protocol')}
+                value={form.protocol}
+                onChange={(value) => setForm((current) => ({ ...current, protocol: value as 'http' | 'https' }))}
+                options={[
+                  { value: 'http', label: 'http' },
+                  { value: 'https', label: 'https' },
+                ]}
+              />
+              <Input label={t('Host')} value={form.host} onChange={(value) => setForm((current) => ({ ...current, host: value }))} disabled={submitting} />
+              <Input label={t('Port')} value={form.port} onChange={(value) => setForm((current) => ({ ...current, port: value }))} disabled={submitting} />
+              <Input label={t('Base path')} value={form.basePath} onChange={(value) => setForm((current) => ({ ...current, basePath: value }))} placeholder="/ui" disabled={submitting} />
+              <Input
+                label={t('Token')}
+                type="password"
+                value={form.token ?? ''}
+                onChange={(value) => setForm((current) => ({ ...current, token: value, clearToken: false }))}
+                placeholder={hasSavedToken ? t('Token saved on server (leave empty to keep)') : ''}
+                autoComplete="new-password"
+                disabled={submitting || Boolean(form.clearToken)}
+              />
+              {hasSavedToken ? (
+                <label className="token-clear-row">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.clearToken)}
+                    onChange={(event) => setForm((current) => ({
+                      ...current,
+                      clearToken: event.target.checked,
+                      token: event.target.checked ? '' : current.token,
+                    }))}
+                    disabled={submitting}
+                  />
+                  <span>{t('Clear saved token')}</span>
+                </label>
+              ) : null}
+              <Input label={t('Note')} value={form.description ?? ''} onChange={(value) => setForm((current) => ({ ...current, description: value }))} disabled={submitting} />
+              {validationError ? <p className="form-error" role="alert">{validationError}</p> : null}
+            </div>
+            <footer className="modal__foot modal__foot--split">
+              <div>
+                {initial?.id && onDelete ? (
+                  <Button
+                    tone="danger"
+                    icon={<Trash2 size={14} />}
+                    onClick={() => void handleDelete()}
+                    disabled={submitting}
+                  >
+                    {confirmingDelete ? t('Confirm delete') : t('Delete')}
+                  </Button>
+                ) : null}
+              </div>
+              <div className="modal__foot-actions">
+                <Dialog.Close asChild><Button tone="neutral" onClick={onClose} disabled={submitting}>{t('Cancel')}</Button></Dialog.Close>
+                <Button
+                  tone="primary"
+                  onClick={() => void save()}
+                  disabled={submitting}
+                >
+                  {submitting ? t('Saving...') : t('Save')}
+                </Button>
+              </div>
+            </footer>
           </Dialog.Content>
         </div>
       </Dialog.Portal>

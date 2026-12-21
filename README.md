@@ -1,74 +1,20 @@
 # Duakboard
 
-React dashboard for Clash-compatible panel APIs, including sing-box deployments that expose the Clash API surface.
+Full-stack React + Node.js dashboard for Clash-compatible panel APIs and native sing-box deployments.
 
 ## Stack
 
-- React
-- Vite
-- TypeScript
-- pnpm
-- Radix Dialog for accessible modal behavior
+- **Frontend**: React, Vite, TypeScript, Radix Dialog
+- **Backend**: Node.js, Hono, Better Auth (single-user authentication), SQLite (`better-sqlite3`), `ws`
+- **Package manager**: pnpm
 
 ## What is here
 
-- Multi-instance management from the sidebar picker
-- Active instance switching
-- Overview, connections, proxies, logs, and settings pages
-- Responsive single-column page layout
-- Business-style light UI with sharp edges
-
-## Use the hosted dashboard
-
-The production dashboard is available at [sdash.u1.pw](https://sdash.u1.pw). Open the instance picker, add an endpoint, and choose either `Clash API` or `sing-box API`. Clash API instances are classified from `/version`: a version containing `sing-box` uses the sing-box compatibility capabilities; all other versions use the Mihomo (standard Clash API) capabilities. The backend must allow requests from `https://sdash.u1.pw` (including WebSocket connections) when it is hosted on another origin. Keep API tokens private; they are stored in this browser's local storage for the configured instances.
-
-## Offline bundle
-
-Every version tag publishes a self-contained static archive. Download the latest [duakboard.zip](https://github.com/duakc/duakboard/releases/latest/download/duakboard.zip), extract it, and serve the extracted directory with any static web server, for example:
-
-```bash
-unzip duakboard.zip -d duakboard
-cd duakboard
-python3 -m http.server 8080
-```
-
-Then open `http://localhost:8080`. Serving the files over HTTP is recommended because browser security rules can block API and WebSocket requests from a `file://` page.
-
-## Deploy
-
-For a personal hosted copy, deploy the static app directly from GitHub:
-
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/duakc/duakboard)
-
-## API coverage
-
-The client follows the API surface used by zashboard and keeps all requests scoped to the selected instance. The Settings page derives its visible capability list from the configured backend, API surface, and the version returned by `/version`; unsupported or too-old capabilities are omitted from the UI.
-
-- Version, configs, config reload/update, Geo data, DNS queries, fake-IP and DNS cache flush
-- Proxies, proxy selection/deletion, node/group/provider latency tests and provider updates
-- Rules, rule providers, rule enable/disable actions, and reFind UUID rule actions are available from Settings when the selected backend exposes them
-- Connections, close-all, close-by-id, smart connection blocking, and raw Clash connection snapshots
-- `traffic`, `memory`, `connections`, and `logs` WebSocket streams
-- Core/UI maintenance, zashboard storage sync, and optional smart/honk extension helpers
-- Native sing-box service status, network quality, STUN, Tailscale, Taildrop, USB/IP, VPN auth, notifications, and duplex stream operations
-
-The Clash REST actions that have a user-facing operation are grouped in Settings and Proxies: common runtime config patches, config file apply/reload, DNS query, cache flushing, rule switches, rule-provider refresh, Geo/core/UI maintenance, storage sync, provider health checks, fixed proxy removal, connection closing, and proxy selection/testing.
-
-Version gates currently recorded from the checked-in source history are:
-
-- Mihomo baseline REST APIs: `0.1.0`; group URL tests: `1.11.2`; DNS query: `1.14.2`; restart/upgrade: `1.14.3`; memory stream: `1.14.4`; rule disabling: `1.19.19`; keyed storage: `1.19.24`.
-- sing-box Clash API baseline: `1.0.0`; single-proxy URL tests are in that baseline, while the `/group` and `/memory` Meta additions are gated at `1.3.0` and DNS query at `1.2.0`.
-- Native sing-box gRPC API: `1.14.0`, including native mode, groups, connections, network quality, STUN, and Tailscale service methods.
-
-The native sing-box API is a separate gRPC/gRPC-Web surface. Native instances are routed through the gRPC-Web client and provide version, mode, groups, proxy selection/testing, runtime status, connections, close actions, logs, network quality, STUN, Tailscale, Taildrop, USB/IP status, VPN authentication forms, notifications, and duplex stream transports for Tailscale SSH, Taildrop sending, and USB device forwarding. Tailscale is listed only for this native sing-box surface. sing-box's Clash API source registers `/script` and `/profile/tracing`, but the checked-in handlers are not implemented, so they are intentionally absent from the capability list.
-
-The sing-box Clash API was first committed before the `v1.0` tag (2022-07-19), and the `v1.0` release contains the basic surface. Therefore `since: 1.0.0` means the earliest stable release line used for version gating; it does not claim that every endpoint was first written in that exact version. Each later endpoint has its own gate. The current `foreign/mihomo` checkout is the correct MetaCubeX Mihomo `Meta` branch and is used directly for the audit.
-
-## Notes
-
-- This project was started with heavy AI assistance and is expected to keep evolving that way.
-- The current API layer follows the Clash-style panel contract used by zashboard as a reference.
-- The build is self-contained: no CDN fonts, no remote UI assets, and hash routing for offline use.
+- **Single-user authentication**: First-run administrator initialization, `scrypt` password hashing, SQLite-backed sessions with `HttpOnly` / `SameSite=Lax` cookies, brute-force rate limiting, CSRF protection, and authenticated WebSocket upgrades
+- **Server-side instance storage**: Multiple Clash / Mihomo / sing-box instances persisted in SQLite with masked API tokens (never returned to the browser)
+- **Full backend proxy**: All Clash REST/WebSocket streams and native sing-box gRPC-Web/WebSocket streams are proxied through the backend with automatic token injection
+- **Dashboard views**: Overview, Proxies, Connections, Logs, Services, and Settings
+- **Responsive layout**: Single-column layout with business-style light/dark themes
 
 ## Development
 
@@ -77,22 +23,52 @@ pnpm install
 pnpm dev
 ```
 
-## Build
+`pnpm dev` starts both the Vite frontend dev server (proxying `/api` HTTP & WebSocket requests) and the `tsx` backend server (`127.0.0.1:3001`).
+
+## Production Build & Run
 
 ```bash
 pnpm build
+pnpm start
 ```
+
+The backend serves both `/api/*` endpoints and the built frontend `dist/` on `http://0.0.0.0:3001` by default.
+
+## Docker
+
+Tag pushes matching `v*` automatically build and publish multi-arch (`linux/amd64`, `linux/arm64`) images to GitHub Container Registry (`ghcr.io`).
 
 ```bash
-pnpm build:serverless
+docker run -d \
+  --name duakboard \
+  -p 3001:3001 \
+  -v $(pwd)/data:/app/data \
+  ghcr.io/<owner>/duakboard:latest
 ```
 
-## Bundle
+### Environment Variables
 
-```bash
-pnpm bundle
-```
+| Variable | Default | Description |
+| --- | --- | --- |
+| `HOST` | `0.0.0.0` | Listen address |
+| `PORT` | `3001` | Listen port |
+| `DUAKBOARD_DB_PATH` | `./data/duakboard.db` | SQLite database file path |
+| `BETTER_AUTH_SECRET` | Auto-generated in `data/.auth-secret` | Session signing secret (min 32 chars) |
+| `DUAKBOARD_TRUSTED_ORIGINS` | _(empty)_ | Optional comma-separated trusted origins when behind a reverse proxy |
 
-`pnpm build` emits a self-contained static app, and `pnpm bundle` packs it into a zip for offline use.
+## API coverage
 
-The generated `dist/` directory is serverless-ready as a static site.
+The client follows the API surface used by zashboard and keeps all requests scoped to the selected instance through the backend proxy. The Settings page derives its visible capability list from the configured backend, API surface, and the version returned by `/version`; unsupported or too-old capabilities are omitted from the UI.
+
+- Version, configs, config reload/update, Geo data, DNS queries, fake-IP and DNS cache flush
+- Proxies, proxy selection/deletion, node/group/provider latency tests and provider updates
+- Rules, rule providers, rule enable/disable actions, and reFind UUID rule actions
+- Connections, close-all, close-by-id, smart connection blocking, and raw Clash connection snapshots
+- `traffic`, `memory`, `connections`, and `logs` WebSocket streams
+- Core/UI maintenance, zashboard storage sync, and optional smart/honk extension helpers
+- Native sing-box service status, network quality, STUN, Tailscale, Taildrop, USB/IP, VPN auth, notifications, and duplex stream operations
+
+## Notes
+
+- This project was started with heavy AI assistance and is expected to keep evolving that way.
+- The current API layer follows the Clash-style panel contract used by zashboard as a reference.

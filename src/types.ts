@@ -12,8 +12,21 @@ export type BackendInstance = {
   host: string
   port: string
   basePath: string
-  token: string
+  token?: string
+  hasToken?: boolean
   description?: string
+}
+
+export type BackendInstanceInput = Omit<BackendInstance, 'id' | 'hasToken'> & {
+  id?: string
+  clearToken?: boolean
+}
+
+export type AuthUser = {
+  id: string
+  name: string
+  username?: string | null
+  email: string
 }
 
 export type ProxyNode = {

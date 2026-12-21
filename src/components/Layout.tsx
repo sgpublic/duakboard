@@ -7,6 +7,7 @@ import {
   Cpu,
   Gauge,
   FileText,
+  LogOut,
   Moon,
   Plus,
   Settings,
@@ -16,6 +17,7 @@ import {
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPanelClient } from '../api/client'
+import { useAuth } from '../state/auth'
 import { useInstances } from '../state/instances'
 import { useRuntime } from '../state/runtime'
 import { formatApiSurface, formatBackendKind, formatBytes, formatSpeed } from '../utils/format'
@@ -194,7 +196,8 @@ function InstancePicker({
 
 export function Layout() {
   const { t, locale, setLocale } = useTranslation()
-  const { instances, activeId, setActiveId, activeInstance, upsertInstance } = useInstances()
+  const { signOut } = useAuth()
+  const { instances, activeId, setActiveId, activeInstance, upsertInstance, removeInstance } = useInstances()
   const runtime = useRuntime()
   const location = useLocation()
   const contentScrollRef = useRef<HTMLDivElement>(null)
@@ -342,11 +345,18 @@ export function Layout() {
             />
             <div className="side__section-head side__section-head--subsection">
               <div className="side__label">{t('Quick settings')}</div>
-              <IconButton
-                label={t(theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme')}
-                icon={theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
-                onClick={() => setTheme((current) => (current === 'light' ? 'dark' : 'light'))}
-              />
+              <div className="side__section-actions">
+                <IconButton
+                  label={t(theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme')}
+                  icon={theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
+                  onClick={() => setTheme((current) => (current === 'light' ? 'dark' : 'light'))}
+                />
+                <IconButton
+                  label={t('Sign out')}
+                  icon={<LogOut size={15} />}
+                  onClick={() => void signOut()}
+                />
+              </div>
             </div>
             {hasPanelCapability(runtime.backendProfile, 'configs', runtime.version) ? <div className="side__quick-controls">
               <Select
@@ -445,8 +455,12 @@ export function Layout() {
         <InstanceModal
           initial={editingInstance}
           onClose={closeInstanceModal}
-          onSave={(payload) => {
-            upsertInstance(payload)
+          onSave={async (payload) => {
+            await upsertInstance(payload)
+            closeInstanceModal()
+          }}
+          onDelete={async (id) => {
+            await removeInstance(id)
             closeInstanceModal()
           }}
         />
