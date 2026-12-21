@@ -14,6 +14,7 @@ import {
   updateInstance,
   validateInstancePayload,
 } from './db.js'
+import { hub } from './hub.js'
 import { handleWsUpgrade, proxyInstanceHttp } from './proxy.js'
 import type { UpsertInstancePayload } from './types.js'
 
@@ -97,9 +98,13 @@ app.use('/api/instances/*', async (c, next) => {
   await next()
 })
 
-// Instance CRUD
+// Instance CRUD & Hub control
 app.get('/api/instances', (c) => {
   return c.json({ instances: listInstances() })
+})
+
+app.get('/api/instances/health', (c) => {
+  return c.json({ health: hub.getHealthMap() })
 })
 
 app.post('/api/instances', async (c) => {
@@ -113,6 +118,8 @@ app.post('/api/instances', async (c) => {
   if (error) return c.json({ message: error }, 400)
 
   const instance = createInstance(payload)
+  const stored = getInstanceById(instance.id)
+  if (stored) hub.syncInstance(stored)
   return c.json({ instance }, 201)
 })
 
@@ -129,6 +136,8 @@ app.put('/api/instances/:id', async (c) => {
 
   const updated = updateInstance(id, payload)
   if (!updated) return c.json({ message: 'Instance not found.' }, 404)
+  const stored = getInstanceById(id)
+  if (stored) hub.syncInstance(stored)
   return c.json({ instance: updated })
 })
 
@@ -136,7 +145,22 @@ app.delete('/api/instances/:id', (c) => {
   const id = c.req.param('id')
   const deleted = deleteInstance(id)
   if (!deleted) return c.json({ message: 'Instance not found.' }, 404)
+  hub.removeInstance(id)
   return c.body(null, 204)
+})
+
+app.post('/api/instances/:id/refresh', async (c) => {
+  const id = c.req.param('id')
+  const ok = await hub.refreshInstance(id)
+  if (!ok) return c.json({ message: 'Instance worker not found.' }, 404)
+  return c.json({ ok: true })
+})
+
+app.post('/api/instances/:id/logs/clear', (c) => {
+  const id = c.req.param('id')
+  const ok = hub.clearInstanceLogs(id)
+  if (!ok) return c.json({ message: 'Instance worker not found.' }, 404)
+  return c.json({ ok: true })
 })
 
 // HTTP Reverse Proxy for Clash REST & sing-box gRPC-Web
@@ -207,6 +231,7 @@ if (existsSync(distDir)) {
 
 async function main() {
   await ensureAuthSchema()
+  hub.init()
 
   const host = process.env.HOST || '0.0.0.0'
   const port = Number(process.env.PORT || 3001)
@@ -224,6 +249,7 @@ async function main() {
   })
 
   const shutdown = () => {
+    hub.shutdown()
     server.close(() => {
       db.close()
       process.exit(0)

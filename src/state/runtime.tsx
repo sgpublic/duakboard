@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPanelClient } from '../api/client'
 import type { PanelSocket } from '../api/client'
+import { clearBackendInstanceLogs, instanceSubscribeWsUrl, refreshBackendInstance } from '../api/backend'
 import type {
   ClashConnectionSnapshot,
   ConnectionRecord,
@@ -91,6 +92,25 @@ function isClashConnectionSnapshot(value: unknown): value is ClashConnectionSnap
   return Boolean(value && typeof value === 'object' && Array.isArray((value as ClashConnectionSnapshot).connections))
 }
 
+const MAX_CLOSED_CONNECTIONS = 200
+const MAX_LOGS = 1000
+const HISTORY_WINDOW_MS = 5 * 60 * 1000
+
+function pruneHistoryWindow(points: TelemetryPoint[], now = Date.now()) {
+  const cutoff = now - HISTORY_WINDOW_MS
+  let drop = 0
+  while (drop < points.length && points[drop].time < cutoff) drop += 1
+  return drop > 0 ? points.slice(drop) : points
+}
+
+function mergeHistoryPoint(points: TelemetryPoint[], next: TelemetryPoint) {
+  const previous = points[points.length - 1]
+  const merged = previous && Math.abs(next.time - previous.time) < 800
+    ? [...points.slice(0, -1), next]
+    : [...points, next]
+  return pruneHistoryWindow(merged, next.time)
+}
+
 function getSingBoxLogId(payload: string) {
   return payload.match(/^\[([^\]\s]+)\s+\d+(?:\.\d+)?ms\]/)?.[1]
 }
@@ -162,6 +182,145 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       setMemory(undefined)
       setRuntimeStatus(null)
       setTraffic({})
+    }
+
+    // Clash API instances subscribe to the persistent backend InstanceHub
+    // over a single WebSocket, receiving immediate full snapshots (including
+    // active connections, 200 closed connections, 1000 logs, and 5m history)
+    // followed by incremental real-time broadcasts.
+    if (activeInstance.api !== 'singbox') {
+      let cancelled = false
+      let hubSocket: WebSocket | null = null
+      let reconnectTimer: number | null = null
+
+      const scheduleReconnect = () => {
+        if (cancelled || reconnectTimer != null) return
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null
+          if (!cancelled) connectHub()
+        }, 2000)
+      }
+
+      const applyHistoryPoint = (point?: TelemetryPoint) => {
+        if (!point) return
+        setHistoryByInstance((current) => ({
+          ...current,
+          [activeInstance.id]: mergeHistoryPoint(current[activeInstance.id] ?? [], point),
+        }))
+      }
+
+      const connectHub = () => {
+        if (cancelled) return
+        setStatus((current) => (current === 'ready' ? 'ready' : 'connecting'))
+        const ws = new WebSocket(instanceSubscribeWsUrl(activeInstance.id))
+        hubSocket = ws
+
+        ws.onmessage = (event) => {
+          if (cancelled) return
+          let msg: { type?: string; data?: Record<string, unknown> }
+          try {
+            msg = JSON.parse(String(event.data)) as { type?: string; data?: Record<string, unknown> }
+          } catch {
+            return
+          }
+
+          const data = msg.data
+          if (msg.type === 'snapshot' && data) {
+            setStatus((data.status as RuntimeContextValue['status']) ?? 'connecting')
+            setError(typeof data.error === 'string' ? data.error : '')
+            setVersion(typeof data.version === 'string' ? data.version : '')
+            setBackendMeta(Boolean(data.backendMeta))
+            setConfig((data.config as PanelConfig | null) ?? null)
+            setProxies((data.proxies as Record<string, ProxyNode>) ?? {})
+            setProviders((data.providers as Record<string, ProxyProvider>) ?? {})
+            setRules((data.rules as Rule[]) ?? [])
+            setRuleProviders((data.ruleProviders as RuleProvider[]) ?? [])
+            setLogs(((data.logs as LogRecord[]) ?? []).slice(-MAX_LOGS))
+            setActiveConnections((data.activeConnections as ConnectionRecord[]) ?? [])
+            setClosedConnections(((data.closedConnections as ConnectionRecord[]) ?? []).slice(0, MAX_CLOSED_CONNECTIONS))
+            setDownloadTotal(typeof data.downloadTotal === 'number' ? data.downloadTotal : undefined)
+            setUploadTotal(typeof data.uploadTotal === 'number' ? data.uploadTotal : undefined)
+            setMemory(typeof data.memory === 'number' ? data.memory : undefined)
+            setRuntimeStatus(null)
+            setTraffic((data.traffic as TrafficSnapshot) ?? {})
+            setHistoryByInstance((current) => ({
+              ...current,
+              [activeInstance.id]: pruneHistoryWindow((data.history as TelemetryPoint[]) ?? []),
+            }))
+            return
+          }
+
+          if (msg.type === 'status' && data) {
+            setStatus((data.status as RuntimeContextValue['status']) ?? 'connecting')
+            setError(typeof data.error === 'string' ? data.error : '')
+            if (typeof data.version === 'string') setVersion(data.version)
+            if (typeof data.backendMeta === 'boolean') setBackendMeta(data.backendMeta)
+            return
+          }
+
+          if (msg.type === 'snapshots' && data) {
+            if ('config' in data) setConfig((data.config as PanelConfig | null) ?? null)
+            if ('proxies' in data && data.proxies) setProxies(data.proxies as Record<string, ProxyNode>)
+            if ('providers' in data && data.providers) setProviders(data.providers as Record<string, ProxyProvider>)
+            if ('rules' in data && data.rules) setRules(data.rules as Rule[])
+            if ('ruleProviders' in data && data.ruleProviders) setRuleProviders(data.ruleProviders as RuleProvider[])
+            return
+          }
+
+          if (msg.type === 'connections' && data) {
+            if (Array.isArray(data.activeConnections)) {
+              setActiveConnections(data.activeConnections as ConnectionRecord[])
+            }
+            const closedAdded = Array.isArray(data.closedAdded) ? (data.closedAdded as ConnectionRecord[]) : []
+            if (closedAdded.length > 0) {
+              setClosedConnections((current) => [...closedAdded, ...current].slice(0, MAX_CLOSED_CONNECTIONS))
+            }
+            if (typeof data.downloadTotal === 'number') setDownloadTotal(data.downloadTotal)
+            if (typeof data.uploadTotal === 'number') setUploadTotal(data.uploadTotal)
+            if (typeof data.memory === 'number') setMemory(data.memory)
+            applyHistoryPoint(data.historyPoint as TelemetryPoint | undefined)
+            return
+          }
+
+          if (msg.type === 'traffic' && data) {
+            if (data.traffic) setTraffic(data.traffic as TrafficSnapshot)
+            applyHistoryPoint(data.historyPoint as TelemetryPoint | undefined)
+            return
+          }
+
+          if (msg.type === 'memory' && data) {
+            if (typeof data.memory === 'number') setMemory(data.memory)
+            applyHistoryPoint(data.historyPoint as TelemetryPoint | undefined)
+            return
+          }
+
+          if (msg.type === 'log' && data) {
+            const record = data as unknown as LogRecord
+            setLogs((current) => [...current, record].slice(-MAX_LOGS))
+            return
+          }
+
+          if (msg.type === 'logs_cleared') {
+            setLogs([])
+          }
+        }
+
+        ws.onclose = () => {
+          if (hubSocket === ws) hubSocket = null
+          scheduleReconnect()
+        }
+        ws.onerror = () => {
+          // reconnect is handled in onclose
+        }
+      }
+
+      connectHub()
+
+      return () => {
+        cancelled = true
+        if (reconnectTimer != null) window.clearTimeout(reconnectTimer)
+        hubSocket?.close()
+      }
     }
 
     let cancelled = false
@@ -439,6 +598,21 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
     }
   }, [client, tick])
 
+  const refresh = useCallback(() => {
+    if (activeInstance && activeInstance.api !== 'singbox') {
+      void refreshBackendInstance(activeInstance.id).catch(() => {})
+      return
+    }
+    setTick((value) => value + 1)
+  }, [activeInstance])
+
+  const clearLogs = useCallback(() => {
+    setLogs([])
+    if (activeInstance && activeInstance.api !== 'singbox') {
+      void clearBackendInstanceLogs(activeInstance.id).catch(() => {})
+    }
+  }, [activeInstance])
+
   const value = useMemo<RuntimeContextValue>(
     () => ({
       status,
@@ -457,13 +631,13 @@ export function RuntimeProvider({ children }: { children: ReactNode }) {
       memory,
       runtimeStatus,
       traffic,
-      refresh: () => setTick((value) => value + 1),
-      clearLogs: () => setLogs([]),
+      refresh,
+      clearLogs,
       history: activeInstance ? historyByInstance[activeInstance.id] ?? [] : [],
       client,
       backendProfile: resolveBackendProfile(activeInstance ?? undefined, version, backendMeta),
     }),
-    [status, error, version, backendMeta, config, proxies, providers, rules, ruleProviders, logs, activeConnections, closedConnections, downloadTotal, uploadTotal, memory, runtimeStatus, traffic, historyByInstance, client, activeInstance],
+    [status, error, version, backendMeta, config, proxies, providers, rules, ruleProviders, logs, activeConnections, closedConnections, downloadTotal, uploadTotal, memory, runtimeStatus, traffic, refresh, clearLogs, historyByInstance, client, activeInstance],
   )
 
   return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>

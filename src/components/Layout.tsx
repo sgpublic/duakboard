@@ -17,6 +17,7 @@ import {
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPanelClient } from '../api/client'
+import { healthEventsWsUrl } from '../api/backend'
 import { useAuth } from '../state/auth'
 import { useInstances } from '../state/instances'
 import { useRuntime } from '../state/runtime'
@@ -249,25 +250,68 @@ export function Layout() {
 
   useEffect(() => {
     let cancelled = false
+    let ws: WebSocket | null = null
+    let reconnectTimer: number | null = null
+
     if (!instances.length) {
       setInstanceHealth({})
       return () => { cancelled = true }
     }
 
-    const checkInstances = async () => {
-      const results = await Promise.all(instances.map(async (instance) => {
+    // Subscribe to backend Hub health stream for all Clash API instances
+    const connectHealth = () => {
+      if (cancelled) return
+      const socket = new WebSocket(healthEventsWsUrl())
+      ws = socket
+      socket.onmessage = (event) => {
+        if (cancelled) return
+        try {
+          const msg = JSON.parse(String(event.data)) as { type?: string; data?: Record<string, InstanceHealth> }
+          if (msg.type === 'health' && msg.data) {
+            setInstanceHealth((current) => ({ ...current, ...msg.data }))
+          }
+        } catch {
+          // ignore
+        }
+      }
+      socket.onclose = () => {
+        if (ws === socket) ws = null
+        if (!cancelled && reconnectTimer == null) {
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null
+            connectHealth()
+          }, 3000)
+        }
+      }
+      socket.onerror = () => {
+        // reconnect handled in onclose
+      }
+    }
+
+    connectHealth()
+
+    // Probe native sing-box instances on demand (not managed by the Clash Hub)
+    const nativeInstances = instances.filter((item) => item.api === 'singbox')
+    if (nativeInstances.length > 0) {
+      void Promise.all(nativeInstances.map(async (instance) => {
         try {
           const versionInfo = await createPanelClient(instance).probe()
           return [instance.id, { tone: 'good', version: versionInfo.version } satisfies InstanceHealth] as const
         } catch (error) {
           return [instance.id, { tone: 'bad', error: error instanceof Error ? error.message : String(error) } satisfies InstanceHealth] as const
         }
-      }))
-      if (!cancelled) setInstanceHealth(Object.fromEntries(results))
+      })).then((results) => {
+        if (!cancelled) {
+          setInstanceHealth((current) => ({ ...current, ...Object.fromEntries(results) }))
+        }
+      })
     }
 
-    void checkInstances()
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      if (reconnectTimer != null) window.clearTimeout(reconnectTimer)
+      ws?.close()
+    }
   }, [instances])
 
   const handleNavDrop = (targetId: string) => {

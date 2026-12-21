@@ -66,3 +66,25 @@ export function proxyWsUrl(instanceId: string, path: string): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   return `${protocol}//${window.location.host}/api/instances/${encodeURIComponent(instanceId)}/ws${normalized}`
 }
+
+export function instanceSubscribeWsUrl(instanceId: string): string {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${protocol}//${window.location.host}/api/instances/${encodeURIComponent(instanceId)}/subscribe`
+}
+
+export function healthEventsWsUrl(): string {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${protocol}//${window.location.host}/api/events/health`
+}
+
+export async function refreshBackendInstance(instanceId: string): Promise<void> {
+  await apiRequest<{ ok: boolean }>(`/api/instances/${encodeURIComponent(instanceId)}/refresh`, {
+    method: 'POST',
+  })
+}
+
+export async function clearBackendInstanceLogs(instanceId: string): Promise<void> {
+  await apiRequest<{ ok: boolean }>(`/api/instances/${encodeURIComponent(instanceId)}/logs/clear`, {
+    method: 'POST',
+  })
+}

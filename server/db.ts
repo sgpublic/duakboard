@@ -126,6 +126,11 @@ export function listInstances(): PublicInstance[] {
   return rows.map((row) => toPublicInstance(rowToStoredInstance(row)))
 }
 
+export function listStoredInstances(): StoredInstance[] {
+  const rows = listStmt.all() as InstanceRow[]
+  return rows.map(rowToStoredInstance)
+}
+
 export function getInstanceById(id: string): StoredInstance | null {
   const row = getStmt.get(id) as InstanceRow | undefined
   return row ? rowToStoredInstance(row) : null

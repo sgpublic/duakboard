@@ -4,6 +4,7 @@ import { fromNodeHeaders } from 'better-auth/node'
 import { WebSocket, WebSocketServer } from 'ws'
 import { auth } from './auth.js'
 import { getInstanceById } from './db.js'
+import { hub } from './hub.js'
 import type { StoredInstance } from './types.js'
 
 function normalizeBasePath(basePath: string): string {
@@ -157,8 +158,11 @@ export async function handleWsUpgrade(req: IncomingMessage, socket: Duplex, head
     return
   }
 
-  const match = url.pathname.match(/^\/api\/instances\/([^/]+)\/ws(\/.*)?$/)
-  if (!match) {
+  const isHealthStream = url.pathname === '/api/events/health'
+  const subscribeMatch = url.pathname.match(/^\/api\/instances\/([^/]+)\/subscribe$/)
+  const proxyMatch = url.pathname.match(/^\/api\/instances\/([^/]+)\/ws(\/.*)?$/)
+
+  if (!isHealthStream && !subscribeMatch && !proxyMatch) {
     rejectUpgrade(socket, 404, 'Not Found')
     return
   }
@@ -176,8 +180,28 @@ export async function handleWsUpgrade(req: IncomingMessage, socket: Duplex, head
     return
   }
 
-  const instanceId = decodeURIComponent(match[1])
-  const subPath = match[2] || '/'
+  if (isHealthStream) {
+    wsServer.handleUpgrade(req, socket, head, (clientWs) => {
+      hub.subscribeHealth(clientWs)
+    })
+    return
+  }
+
+  if (subscribeMatch) {
+    const instanceId = decodeURIComponent(subscribeMatch[1])
+    const instance = getInstanceById(instanceId)
+    if (!instance) {
+      rejectUpgrade(socket, 404, 'Instance Not Found')
+      return
+    }
+    wsServer.handleUpgrade(req, socket, head, (clientWs) => {
+      hub.subscribeInstance(instanceId, clientWs)
+    })
+    return
+  }
+
+  const instanceId = decodeURIComponent(proxyMatch![1])
+  const subPath = proxyMatch![2] || '/'
   const instance = getInstanceById(instanceId)
   if (!instance) {
     rejectUpgrade(socket, 404, 'Instance Not Found')
